@@ -37,7 +37,7 @@ from PyQt5.QtWidgets import (
     QFileDialog,
 )
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QUrl
-from PyQt5.QtGui import QFont, QColor, QDesktopServices, QBrush
+from PyQt5.QtGui import QFont, QColor, QDesktopServices, QBrush, QIcon
 
 # Insert gchessboard directory into Python path so relative imports work
 sys.path.insert(
@@ -56,19 +56,66 @@ class PuzzleDatabase:
     def __init__(self, db_path="lichess_puzzles.db", user_db_path="user_data.db"):
         self.db_path = db_path
         self.user_db_path = user_db_path
-        self.conn = sqlite3.connect(self.db_path)
+        self.conn = None
         self.user_conn = sqlite3.connect(self.user_db_path)
+        self.db_loaded = False
         
         # Create user tables in user_data.db
         self.create_user_tables()
         
-        # Create indices for the puzzle DB
-        self.create_indices()
+        # Attempt to load the lichess puzzles database
+        if os.path.exists(self.db_path):
+            self.load_lichess_db(self.db_path)
+
+    def is_db_valid(self):
+        if not self.conn:
+            return False
+        try:
+            cur = self.conn.cursor()
+            # check if puzzles and themes tables exist
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='puzzles';")
+            if not cur.fetchone():
+                return False
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='themes';")
+            if not cur.fetchone():
+                return False
+            return True
+        except Exception:
+            return False
+
+    def load_lichess_db(self, db_path):
+        # Close old conn if open
+        if self.conn:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+        self.db_path = db_path
+        self.db_loaded = False
+        try:
+            self.conn = sqlite3.connect(self.db_path)
+            if self.is_db_valid():
+                self.create_indices()
+                self.db_loaded = True
+                return True
+            else:
+                self.conn.close()
+                self.conn = None
+                return False
+        except Exception as e:
+            print(f"Error opening Lichess puzzles database: {e}")
+            self.conn = None
+            return False
 
     def create_indices(self):
-        cur = self.conn.cursor()
-        cur.execute("CREATE INDEX IF NOT EXISTS idx_puzzles_rating ON puzzles(Rating);")
-        self.conn.commit()
+        if not self.conn:
+            return
+        try:
+            cur = self.conn.cursor()
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_puzzles_rating ON puzzles(Rating);")
+            self.conn.commit()
+        except Exception as e:
+            print(f"Error creating indices: {e}")
 
     def create_user_tables(self):
         cur = self.user_conn.cursor()
@@ -149,68 +196,94 @@ class PuzzleDatabase:
         self.user_conn.commit()
 
     def get_themes(self):
-        cur = self.conn.cursor()
-        cur.execute("SELECT theme FROM themes ORDER BY theme ASC;")
-        return [row[0] for row in cur.fetchall()]
+        if not self.db_loaded or not self.conn:
+            return []
+        try:
+            cur = self.conn.cursor()
+            cur.execute("SELECT theme FROM themes ORDER BY theme ASC;")
+            return [row[0] for row in cur.fetchall()]
+        except Exception:
+            return []
 
     def get_theme_id(self, theme_name):
-        cur = self.conn.cursor()
-        cur.execute("SELECT id FROM themes WHERE theme = ?;", (theme_name,))
-        row = cur.fetchone()
-        return row[0] if row else None
+        if not self.db_loaded or not self.conn:
+            return None
+        try:
+            cur = self.conn.cursor()
+            cur.execute("SELECT id FROM themes WHERE theme = ?;", (theme_name,))
+            row = cur.fetchone()
+            return row[0] if row else None
+        except Exception:
+            return None
 
     def get_theme_names(self, theme_ids):
-        if not theme_ids:
+        if not self.db_loaded or not self.conn or not theme_ids:
             return []
-        cur = self.conn.cursor()
-        placeholders = ",".join("?" for _ in theme_ids)
-        cur.execute(
-            f"SELECT theme FROM themes WHERE id IN ({placeholders});", theme_ids
-        )
-        return [row[0] for row in cur.fetchall()]
+        try:
+            cur = self.conn.cursor()
+            placeholders = ",".join("?" for _ in theme_ids)
+            cur.execute(
+                f"SELECT theme FROM themes WHERE id IN ({placeholders});", theme_ids
+            )
+            return [row[0] for row in cur.fetchall()]
+        except Exception:
+            return []
 
     def fetch_random_puzzle(self, min_rating, max_rating, theme_name=None):
-        cur = self.conn.cursor()
-        if not theme_name or theme_name == "Any Theme":
-            # Check how many puzzles exist in this range
-            cur.execute(
-                "SELECT COUNT(*) FROM puzzles WHERE Rating BETWEEN ? AND ?;",
-                (min_rating, max_rating),
-            )
-            count = cur.fetchone()[0]
-            if count == 0:
-                return None
-            offset = random.randint(0, count - 1)
-            cur.execute(
-                "SELECT PuzzleId, FEN, Moves, Rating, Themes FROM puzzles WHERE Rating BETWEEN ? AND ? LIMIT 1 OFFSET ?;",
-                (min_rating, max_rating, offset),
-            )
-            return cur.fetchone()
-        else:
-            theme_id = self.get_theme_id(theme_name)
-            if not theme_id:
-                return None
+        if not self.db_loaded or not self.conn:
+            return None
+        try:
+            cur = self.conn.cursor()
+            if not theme_name or theme_name == "Any Theme":
+                # Check how many puzzles exist in this range
+                cur.execute(
+                    "SELECT COUNT(*) FROM puzzles WHERE Rating BETWEEN ? AND ?;",
+                    (min_rating, max_rating),
+                )
+                count = cur.fetchone()[0]
+                if count == 0:
+                    return None
+                offset = random.randint(0, count - 1)
+                cur.execute(
+                    "SELECT PuzzleId, FEN, Moves, Rating, Themes FROM puzzles WHERE Rating BETWEEN ? AND ? LIMIT 1 OFFSET ?;",
+                    (min_rating, max_rating, offset),
+                )
+                return cur.fetchone()
+            else:
+                theme_id = self.get_theme_id(theme_name)
+                if not theme_id:
+                    return None
 
-            # SQL LIKE space-concatenation pattern to match space-separated list of IDs
-            like_pattern = f"% {theme_id} %"
-            cur.execute(
-                "SELECT COUNT(*) FROM puzzles WHERE Rating BETWEEN ? AND ? AND (' ' || Themes || ' ') LIKE ?;",
-                (min_rating, max_rating, like_pattern),
-            )
-            count = cur.fetchone()[0]
-            if count == 0:
-                return None
+                # SQL LIKE space-concatenation pattern to match space-separated list of IDs
+                like_pattern = f"% {theme_id} %"
+                cur.execute(
+                    "SELECT COUNT(*) FROM puzzles WHERE Rating BETWEEN ? AND ? AND (' ' || Themes || ' ') LIKE ?;",
+                    (min_rating, max_rating, like_pattern),
+                )
+                count = cur.fetchone()[0]
+                if count == 0:
+                    return None
 
-            offset = random.randint(0, count - 1)
-            cur.execute(
-                "SELECT PuzzleId, FEN, Moves, Rating, Themes FROM puzzles WHERE Rating BETWEEN ? AND ? AND (' ' || Themes || ' ') LIKE ? LIMIT 1 OFFSET ?;",
-                (min_rating, max_rating, like_pattern, offset),
-            )
-            return cur.fetchone()
+                offset = random.randint(0, count - 1)
+                cur.execute(
+                    "SELECT PuzzleId, FEN, Moves, Rating, Themes FROM puzzles WHERE Rating BETWEEN ? AND ? AND (' ' || Themes || ' ') LIKE ? LIMIT 1 OFFSET ?;",
+                    (min_rating, max_rating, like_pattern, offset),
+                )
+                return cur.fetchone()
+        except Exception:
+            return None
 
     def close(self):
-        self.conn.close()
-        self.user_conn.close()
+        if self.conn:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+        if self.user_conn:
+            try:
+                self.user_conn.close()
+            except Exception:
+                pass
 
 
 class CenteredTableWidgetItem(QTableWidgetItem):
@@ -360,6 +433,7 @@ class PuzzleSolveApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Chess Puzzle Solver")
+        self.setWindowIcon(QIcon("icon.png"))
         self.resize(1150, 850)
 
         # Open DB connection
@@ -426,6 +500,9 @@ class PuzzleSolveApp(QMainWindow):
         QTimer.singleShot(100, self.query_lichess_puzzle)
 
     def init_ui(self):
+        # Set up the menu bar
+        self.setup_menu_bar()
+
         # Central widget with splitter to allow resizing the board & info panel
         splitter = QSplitter(Qt.Horizontal)
         self.setCentralWidget(splitter)
@@ -656,17 +733,23 @@ class PuzzleSolveApp(QMainWindow):
         theme_layout = QHBoxLayout()
         theme_layout.addWidget(QLabel("Theme:"))
         self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Any Theme")
-        themes = self.db.get_themes()
-        self.theme_combo.addItems(themes)
+        self.update_theme_combo()
         theme_layout.addWidget(self.theme_combo, stretch=1)
         db_layout.addLayout(theme_layout)
 
-        # Get random puzzle button
+        # Get random puzzle / Select DB layout
+        db_btn_layout = QHBoxLayout()
         self.db_query_btn = QPushButton("Query Random Puzzle")
         self.db_query_btn.setObjectName("primary_btn")
         self.db_query_btn.clicked.connect(self.query_lichess_puzzle)
-        db_layout.addWidget(self.db_query_btn)
+        db_btn_layout.addWidget(self.db_query_btn)
+
+        self.db_select_btn = QPushButton("Select DB File...")
+        self.db_select_btn.setObjectName("secondary_btn")
+        self.db_select_btn.clicked.connect(self.select_lichess_db_file)
+        db_btn_layout.addWidget(self.db_select_btn)
+
+        db_layout.addLayout(db_btn_layout)
 
         self.tabs.addTab(db_tab, "Lichess DB")
 
@@ -684,6 +767,11 @@ class PuzzleSolveApp(QMainWindow):
         self.pgn_setup_check = QCheckBox("First move is opponent setup")
         self.pgn_setup_check.setChecked(True)
         pgn_opt_layout.addWidget(self.pgn_setup_check)
+
+        self.pgn_file_btn = QPushButton("Open PGN File...")
+        self.pgn_file_btn.setObjectName("secondary_btn")
+        self.pgn_file_btn.clicked.connect(self.select_pgn_file)
+        pgn_opt_layout.addWidget(self.pgn_file_btn)
 
         self.load_pgn_btn = QPushButton("Load PGN")
         self.load_pgn_btn.setObjectName("secondary_btn")
@@ -714,6 +802,11 @@ class PuzzleSolveApp(QMainWindow):
         self.json_setup_check = QCheckBox("First move is opponent setup")
         self.json_setup_check.setChecked(True)
         json_opt_layout.addWidget(self.json_setup_check)
+
+        self.json_file_btn = QPushButton("Open JSON File...")
+        self.json_file_btn.setObjectName("secondary_btn")
+        self.json_file_btn.clicked.connect(self.select_json_file)
+        json_opt_layout.addWidget(self.json_file_btn)
 
         self.load_json_btn = QPushButton("Load JSON")
         self.load_json_btn.setObjectName("secondary_btn")
@@ -779,6 +872,7 @@ class PuzzleSolveApp(QMainWindow):
         run_history_layout.addWidget(clear_hist_btn)
 
         right_layout.addWidget(self.run_history_group)
+        self.run_history_group.setVisible(False)
 
         splitter.addWidget(right_widget)
 
@@ -1432,6 +1526,10 @@ class PuzzleSolveApp(QMainWindow):
     # ------------------ SOURCE LOADER WORKFLOWS ------------------
 
     def query_lichess_puzzle(self):
+        if not self.db.db_loaded:
+            self.update_status_label("No Lichess database loaded. Please select a database file.", "error")
+            return
+
         min_rating = self.min_rating_spin.value()
         max_rating = self.max_rating_spin.value()
         theme = self.theme_combo.currentText()
@@ -1863,6 +1961,111 @@ class PuzzleSolveApp(QMainWindow):
 
         self.user_rating += change
         return change
+
+    def setup_menu_bar(self):
+        menubar = self.menuBar()
+        
+        # File Menu
+        file_menu = menubar.addMenu("&File")
+        
+        open_db_act = QAction("Open &Lichess Database...", self)
+        open_db_act.triggered.connect(self.select_lichess_db_file)
+        file_menu.addAction(open_db_act)
+        
+        open_pgn_act = QAction("Open &PGN File...", self)
+        open_pgn_act.triggered.connect(self.select_pgn_file)
+        file_menu.addAction(open_pgn_act)
+        
+        open_json_act = QAction("Open &JSON File...", self)
+        open_json_act.triggered.connect(self.select_json_file)
+        file_menu.addAction(open_json_act)
+        
+        file_menu.addSeparator()
+        
+        exit_act = QAction("E&xit", self)
+        exit_act.triggered.connect(self.close)
+        file_menu.addAction(exit_act)
+        
+        # View Menu
+        view_menu = menubar.addMenu("&View")
+        
+        self.toggle_history_act = QAction("Show &Run History", self)
+        self.toggle_history_act.setCheckable(True)
+        self.toggle_history_act.setChecked(False)
+        self.toggle_history_act.triggered.connect(self.toggle_run_history_visibility)
+        view_menu.addAction(self.toggle_history_act)
+
+    def select_lichess_db_file(self):
+        options = QFileDialog.Options()
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Lichess Puzzles Database",
+            "",
+            "SQLite Database Files (*.db);;All Files (*)",
+            options=options,
+        )
+        if file_path:
+            if self.db.load_lichess_db(file_path):
+                self.update_theme_combo()
+                self.update_status_label(
+                    f"Lichess database loaded successfully: {os.path.basename(file_path)}",
+                    "success",
+                )
+                self.query_lichess_puzzle()
+            else:
+                from PyQt5.QtWidgets import QMessageBox
+                QMessageBox.critical(
+                    self,
+                    "Invalid Database",
+                    "The selected file is not a valid chess puzzles database.\n"
+                    "It must contain 'puzzles' and 'themes' tables.",
+                )
+                self.update_status_label("Invalid Lichess database.", "error")
+
+    def select_pgn_file(self):
+        options = QFileDialog.Options()
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select PGN File",
+            "",
+            "PGN Files (*.pgn);;All Files (*)",
+            options=options,
+        )
+        if file_path:
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    text = f.read()
+                self.pgn_input.setPlainText(text)
+                self.load_pgn()
+            except Exception as e:
+                self.update_status_label(f"Error reading PGN file: {str(e)}", "error")
+
+    def select_json_file(self):
+        options = QFileDialog.Options()
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select JSON File",
+            "",
+            "JSON Files (*.json);;All Files (*)",
+            options=options,
+        )
+        if file_path:
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    text = f.read()
+                self.json_input.setPlainText(text)
+                self.load_json()
+            except Exception as e:
+                self.update_status_label(f"Error reading JSON file: {str(e)}", "error")
+
+    def toggle_run_history_visibility(self, visible):
+        self.run_history_group.setVisible(visible)
+
+    def update_theme_combo(self):
+        self.theme_combo.clear()
+        self.theme_combo.addItem("Any Theme")
+        themes = self.db.get_themes()
+        self.theme_combo.addItems(themes)
 
     def closeEvent(self, event):
         # Safe closing of DB connections on shutdown

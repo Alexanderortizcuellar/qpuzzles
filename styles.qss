@@ -387,3 +387,21 @@ QMenu::separator {
     margin: 4px 0px;
 }
 
+QMenuBar {
+    background-color: #262421;
+    color: #ffffff;
+    border-bottom: 1px solid #3d3b36;
+}
+
+QMenuBar::item {
+    background: transparent;
+    padding: 6px 12px;
+    color: #bababa;
+}
+
+QMenuBar::item:selected {
+    background-color: #ff9800;
+    color: #161512;
+    font-weight: bold;
+}
+

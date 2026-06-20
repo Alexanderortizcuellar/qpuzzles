@@ -1,6 +1,7 @@
 # Databases
 lichess_puzzles.db
 user_data.db
+lichess_db_puzzle.csv.zst
 
 # Python
 __pycache__/
