@@ -40,6 +40,11 @@ def download_file(url, dest_path):
 
 
 def import_puzzles(db_path, zst_path, limit=None):
+    # Ensure directories exist
+    db_dir = os.path.dirname(db_path)
+    if db_dir and not os.path.exists(db_dir):
+        os.makedirs(db_dir, exist_ok=True)
+        
     print(f"Opening database: {db_path}")
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
@@ -158,13 +163,13 @@ def main():
     parser = argparse.ArgumentParser(description="Download and import Lichess puzzles to SQLite database.")
     parser.add_argument(
         "--db-path",
-        default="lichess_puzzles.db",
-        help="Path to target SQLite database file (default: lichess_puzzles.db)"
+        default="data/lichess_puzzles.db",
+        help="Path to target SQLite database file (default: data/lichess_puzzles.db)"
     )
     parser.add_argument(
         "--zst-path",
-        default="lichess_db_puzzle.csv.zst",
-        help="Path to download/read lichess_db_puzzle.csv.zst (default: lichess_db_puzzle.csv.zst)"
+        default="data/lichess_db_puzzle.csv.zst",
+        help="Path to download/read lichess_db_puzzle.csv.zst (default: data/lichess_db_puzzle.csv.zst)"
     )
     parser.add_argument(
         "--limit",
@@ -182,6 +187,11 @@ def main():
     
     # Check if download is needed
     if args.redownload or not os.path.exists(args.zst_path):
+        # Ensure download directory exists
+        zst_dir = os.path.dirname(args.zst_path)
+        if zst_dir and not os.path.exists(zst_dir):
+            os.makedirs(zst_dir, exist_ok=True)
+            
         url = "https://database.lichess.org/lichess_db_puzzle.csv.zst"
         try:
             download_file(url, args.zst_path)

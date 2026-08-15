@@ -53,9 +53,16 @@ class PuzzleDatabase:
     Handles theme loading, index creation, fast random queries, and user stats/runs storage.
     """
 
-    def __init__(self, db_path="lichess_puzzles.db", user_db_path="user_data.db"):
+    def __init__(self, db_path="data/lichess_puzzles.db", user_db_path="data/user_data.db"):
         self.db_path = db_path
         self.user_db_path = user_db_path
+        
+        # Ensure directories exist
+        for path in (self.db_path, self.user_db_path):
+            dir_name = os.path.dirname(path)
+            if dir_name and not os.path.exists(dir_name):
+                os.makedirs(dir_name, exist_ok=True)
+                
         self.conn = None
         self.user_conn = sqlite3.connect(self.user_db_path)
         self.db_loaded = False
@@ -324,7 +331,7 @@ class RunReviewDialog(QDialog):
         self.apply_theme()
 
     def apply_theme(self):
-        qss_path = os.path.join(os.path.dirname(__file__), "styles.qss")
+        qss_path = os.path.join(os.path.dirname(__file__), "resources", "styles.qss")
         if os.path.exists(qss_path):
             try:
                 with open(qss_path, "r") as f:
@@ -433,7 +440,9 @@ class PuzzleSolveApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Chess Puzzle Solver")
-        self.setWindowIcon(QIcon("icon.png"))
+        icon_path = os.path.join(os.path.dirname(__file__), "resources", "icon.png")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
         self.resize(1150, 850)
 
         # Open DB connection
@@ -883,7 +892,7 @@ class PuzzleSolveApp(QMainWindow):
         self.update_stats_ui()
 
     def apply_theme(self):
-        qss_path = os.path.join(os.path.dirname(__file__), "styles.qss")
+        qss_path = os.path.join(os.path.dirname(__file__), "resources", "styles.qss")
         if os.path.exists(qss_path):
             try:
                 with open(qss_path, "r") as f:
